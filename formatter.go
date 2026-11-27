@@ -1,11 +1,15 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"log"
+	"time"
 
 	"github.com/gofiber/contrib/websocket"
 )
+
+const formatterTimeout = 30 * time.Second
 
 type FormatResponse struct {
 	Success bool
@@ -21,26 +25,26 @@ func fileFormatterController() func(c *websocket.Conn) {
 		})
 		for {
 			mt, msg, err := c.ReadMessage()
-			if mt == websocket.CloseMessage|websocket.CloseGoingAway|websocket.CloseAbnormalClosure {
-				log.Println(c.RemoteAddr(), "Closing formatter websocket")
+			if err != nil {
+				log.Println(c.RemoteAddr(), "Format controller :: Error reading message:", err)
+				return
+			}
+			if mt == websocket.CloseMessage {
 				return
 			}
 			log.Println(c.RemoteAddr(), "Received format request!")
 
-			if err != nil {
-				logAndSendFormatErrorToClient(c, mt, "Format controller :: Error in Reading message from websocket:", err)
-				return
-			}
-
 			input, err := base64Decoder(string(msg))
 			if err != nil {
-				logAndSendFormatErrorToClient(c, mt, "Format controller :: Error in decoding input base64 code:", err)
+				logAndSendFormatErrorToClient(c, mt, "invalid base64 input: ", err)
 				continue
 			}
 
-			result, err := runFormatter(string(input))
+			ctx, cancel := context.WithTimeout(context.Background(), formatterTimeout)
+			result, err := runFormatterWithContext(ctx, string(input))
+			cancel()
 			if err != nil {
-				logAndSendFormatErrorToClient(c, mt, "Format controller :: Error in formatting input code:", err)
+				logAndSendFormatErrorToClient(c, mt, "formatting failed: ", err)
 				continue
 			}
 
@@ -50,13 +54,13 @@ func fileFormatterController() func(c *websocket.Conn) {
 			}
 			responseJSON, err := json.Marshal(response)
 			if err != nil {
-				logAndSendFormatErrorToClient(c, mt, "Format controller :: Error in marshaling response:", err)
+				logAndSendFormatErrorToClient(c, mt, "could not marshal response: ", err)
 				continue
 			}
 
 			base64EncodedResponse := base64Encoder(string(responseJSON))
-			if err = c.WriteMessage(mt, []byte(base64EncodedResponse)); err != nil {
-				logAndSendFormatErrorToClient(c, mt, "Format controller :: Error in writing back to the client:", err)
+			if err := c.WriteMessage(mt, []byte(base64EncodedResponse)); err != nil {
+				log.Println(c.RemoteAddr(), "Error writing to client:", err)
 				continue
 			}
 			log.Println(c.RemoteAddr(), "Sent format response!")
@@ -65,17 +69,17 @@ func fileFormatterController() func(c *websocket.Conn) {
 }
 
 func logAndSendFormatErrorToClient(c *websocket.Conn, mt int, appErrorMessage string, sysError error) {
+	log.Println(c.RemoteAddr(), appErrorMessage, sysError)
 	response := FormatResponse{
 		Success: false,
-		Data:    appErrorMessage + sysError.Error(),
+		Data:    base64Encoder(appErrorMessage + sysError.Error()),
 	}
-	log.Println(c.RemoteAddr(), appErrorMessage, sysError.Error())
 	responseJSON, err := json.Marshal(response)
 	if err != nil {
-		log.Println(c.RemoteAddr(), "For ", appErrorMessage, " due to: ", sysError.Error(), "couldn't marshal response JSON due to: ", err.Error())
+		log.Println(c.RemoteAddr(), "could not marshal error response:", err)
+		return
 	}
-
-	if err := c.WriteMessage(mt, responseJSON); err != nil {
-		log.Println(c.RemoteAddr(), "For ", appErrorMessage, " due to: ", sysError.Error(), "couldn't write back to client: ", err.Error())
+	if err := c.WriteMessage(mt, []byte(base64Encoder(string(responseJSON)))); err != nil {
+		log.Println(c.RemoteAddr(), "could not write error response:", err)
 	}
 }
