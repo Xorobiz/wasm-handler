@@ -1,16 +1,29 @@
-name: CI Build
+name: Validate Handler
 
 on:
   push:
     branches: [main]
-    
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
-  build:
-    runs-on: ubuntu-20.04
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - name: Trigger Production Build
-        shell: bash
-        env: 
-            SUPER_SECRET: ${{ secrets.SUPER_SECRET }}
-        run: |
-            curl --fail -m 900 --request POST --url "http://backend.sorobix.xyz:6969/update/${{ github.sha }}/${SUPER_SECRET}"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...
+      - name: Build
+        run: go build ./...
