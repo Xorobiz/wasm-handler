@@ -5,4 +5,5 @@
 .vscode/
 .DS_Store
 app
+wasm-handler
 coverage.out
