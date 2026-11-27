@@ -1,45 +1,105 @@
-# WASM-Handler
+# WASM Handler
 
-Go App that listens to websocket connections at:
-- /format: to format the Go code
-- /compile: to compile the input code into a WASM (throws error if it fails)
+Go service that exposes WebSocket endpoints for formatting Rust with `rustfmt` and compiling Rust source to WASM with `cargo`. Compile results are cached in Redis. The compiled WASM is stored in the cache value; this service does not currently return the artifact over HTTP.
 
-## Format Rust code
-Message Format:
-- Input Base64(input rust code)
-- Output Base64({Success:true/false, Data:(Base64 encoded input rust formatted code)})
+## Endpoints
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/ws/heartbeat` | Health status and Redis connectivity |
+| `GET` | `/ws/format` | WebSocket formatter |
+| `GET` | `/ws/compile` | WebSocket compiler |
+
+## Wire protocol
+
+All WebSocket messages use the message type of the incoming frame. Successful responses are base64-encoded JSON. Error responses are also base64-encoded JSON using the same shape as success responses with `Success: false`.
+
+### Format
+
+Input:
+
+```text
+base64(Rust source)
 ```
-Input: IyFbbm9fc3RkXQp1c2Ugc29yb2Jhbl9zZGs6Ontjb250cmFjdGltcGwsIHZlYywgRW52LCBTeW1ib2wsIFZlY307CnB1YiBzdHJ1Y3QgQ29udHJhY3Q7CiNbY29udHJhY3RpbXBsXQppbXBsIENvbnRyYWN0IHsKICAgICAgICAgICAgICBwdWIgZm4gaGVsbG8oZW52OiBFbnYsIHRvOiBTeW1ib2wpIC0+IFZlYzxTeW1ib2w+IHsKICAgICAgICB2ZWMhWyZlbnYsIFN5bWJvbDo6c2hvcnQoIkhlbGxvIiksIHRvXQogICAgfQp9Cg==
 
 Output:
-eyJTdWNjZXNzIjp0cnVlLCJEYXRhIjoiSXlGYmJtOWZjM1JrWFFwMWMyVWdjMjl5YjJKaGJsOXpaR3M2T250amIyNTBjbUZqZEdsdGNHd3NJSFpsWXl3Z1JXNTJMQ0JUZVcxaWIyd3NJRlpsWTMwN0NuQjFZaUJ6ZEhKMVkzUWdRMjl1ZEhKaFkzUTdDaU5iWTI5dWRISmhZM1JwYlhCc1hRcHBiWEJzSUVOdmJuUnlZV04wSUhzS0lDQWdJSEIxWWlCbWJpQm9aV3hzYnlobGJuWTZJRVZ1ZGl3Z2RHODZJRk41YldKdmJDa2dMVDRnVm1WalBGTjViV0p2YkQ0Z2V3b2dJQ0FnSUNBZ0lIWmxZeUZiSm1WdWRpd2dVM2x0WW05c09qcHphRzl5ZENnaVNHVnNiRzhpS1N3Z2RHOWRDaUFnSUNCOUNuMEsifQ
+
+```json
+{"Success":true,"Data":"base64(formatted Rust source)"}
 ```
 
-## Compile WASM from Rust code
-Message Format:
-- Input {CargoToml:Base64(cargoToml), MainRs:Base64(rust_file)}
-- Output Base64({Id: Redis_key, Success:true/false, Message:Compilation Output})
+### Compile
 
-```
-Input:{"cargoToml":"W3BhY2thZ2VdCm5hbWUgPSAic29yb2JpeF90ZW1wIgp2ZXJzaW9uID0gIjAuMS4wIgplZGl0aW9uID0gIjIwMjEiCgpbbGliXQpjcmF0ZS10eXBlID0gWyJjZHlsaWIiXQoKW2ZlYXR1cmVzXQp0ZXN0dXRpbHMgPSBbInNvcm9iYW4tc2RrL3Rlc3R1dGlscyJdCgpbZGVwZW5kZW5jaWVzXQpzb3JvYmFuLXNkayA9ICIwLjguNCIKCltkZXZfZGVwZW5kZW5jaWVzXQpzb3JvYmFuLXNkayA9IHsgdmVyc2lvbiA9ICIwLjguNCIsIGZlYXR1cmVzID0gWyJ0ZXN0dXRpbHMiXSB9CgpbcHJvZmlsZS5yZWxlYXNlXQpvcHQtbGV2ZWwgPSAieiIKb3ZlcmZsb3ctY2hlY2tzID0gdHJ1ZQpkZWJ1ZyA9IDAKc3RyaXAgPSAic3ltYm9scyIKZGVidWctYXNzZXJ0aW9ucyA9IGZhbHNlCnBhbmljID0gImFib3J0Igpjb2RlZ2VuLXVuaXRzID0gMQpsdG8gPSB0cnVlCgpbcHJvZmlsZS5yZWxlYXNlLXdpdGgtbG9nc10KaW5oZXJpdHMgPSAicmVsZWFzZSIKZGVidWctYXNzZXJ0aW9ucyA9IHRydWU=", "MainRs":"IyFbbm9fc3RkXQp1c2Ugc29yb2Jhbl9zZGs6Ontjb250cmFjdGltcGwsIHZlYywgRW52LCBTeW1ib2wsIFZlY307CgpwdWIgc3RydWN0IENvbnRyYWN0OwoKI1tjb250cmFjdGltcGxdCmltcGwgQ29udHJhY3QgewogICAgcHViIGZuIGhlbGxvKGVudjogRW52LCB0bzogU3ltYm9sKSAtPiBWZWM8U3ltYm9sPiB7CiAgICAgICAgdmVjIVsmZW52LCBTeW1ib2w6OnNob3J0KCJIZWxsbyIpLCB0b10KICAgIH0KfQ=="}
+Input:
 
-Output: 
-eyJJZCI6IjNiYzJkM2VhMDhjOGY4N2M1NWI2MWUzODUwNjczZDcwIiwiU3VjY2VzcyI6dHJ1ZSwiTWVzc2FnZSI6IkNvbXBpbGF0aW9uIHN1Y2Nlc3NmdWwhIn0=
+```json
+{"CargoToml":"base64(Cargo.toml)","MainRs":"base64(src/lib.rs)"}
 ```
 
-## Redis
+The first response frame is the plain text `Compiling`. The second frame is:
 
-It also uses Redis as a caching service for the compile functionality to prevent same repeatative builds also leading to faster response times.
-
-Redis Data Format:
+```json
+{"Id":"sha256-cache-key","Success":true,"Message":"Compilation successful!"}
 ```
-key: md5(base64(cargoToml+mainRs))
 
-value:
-    base64
-    (
-        Success: true/false,
-        Message: base64(compiler output),
-        Wasm: base64(wasm file content)
-    )
+Failures return `Success: false` and a diagnostic message.
+
+## Cache
+
+`Id` is the SHA-256 of the structured `{CargoToml, MainRs}` input. Redis values are JSON objects:
+
+```json
+{"Success":true,"Message":"base64(status message)","Wasm":"base64(wasm bytes)"}
 ```
+
+Both successful and failed builds are cached until `REDIS_KEY_LIFETIME` expires.
+
+## Configuration
+
+Copy `.env.example` to `.env` or set environment variables directly.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `WS_PORT` | `3001` | HTTP/WebSocket listen port |
+| `REDIS_HOST` | `redis:6379` | Redis address |
+| `REDIS_PASSWORD` | empty | Redis password |
+| `REDIS_DB` | `0` | Redis database index |
+| `REDIS_KEY_LIFETIME` | `24h` | Cache TTL |
+
+Invalid numeric or duration values fall back to defaults.
+
+## Run locally
+
+```bash
+go test ./...
+go vet ./...
+go build ./...
+REDIS_HOST=localhost:6379 ./wasm-handler
+```
+
+With Docker:
+
+```bash
+docker compose up --build
+```
+
+The service listens on port 3001 and expects the Rust toolchain with `rustfmt` and the `wasm32-unknown-unknown` target.
+
+## Quality checks
+
+```bash
+gofmt -l .
+go vet ./...
+go test ./...
+go build ./...
+```
+
+CI runs these checks on pushes to `main` and pull requests.
+
+## Security
+
+These endpoints are unauthenticated and execute `rustfmt` and `cargo` on client-provided input. Cargo can fetch dependencies and execute build scripts. Run this service only in a trusted environment or behind an authenticated sandbox with network and resource limits.
+
+## License
+
+MIT.
