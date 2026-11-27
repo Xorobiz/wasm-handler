@@ -1,7 +1,7 @@
 package main
 
 import (
-	"log"
+	"encoding/json"
 
 	"github.com/go-redis/redis"
 )
@@ -14,18 +14,14 @@ func InitialiseRedis() {
 		Password: redisPassword,
 		DB:       redisDb,
 	})
-	_, err := rdb.Ping().Result()
-	if err != nil {
-		panic("Redis :: Failed to connect to Redis:" + err.Error())
+	if _, err := rdb.Ping().Result(); err != nil {
+		logFatal("Redis :: Failed to connect to Redis:", err)
 	}
 }
 
 func RedisConnected() bool {
 	_, err := rdb.Ping().Result()
-	if err != nil {
-		return false
-	}
-	return true
+	return err == nil
 }
 
 func GetRedisClient() *redis.Client {
@@ -33,30 +29,27 @@ func GetRedisClient() *redis.Client {
 }
 
 func SetInRedis(key string, value string) {
-	rdb := GetRedisClient()
-	err := rdb.Set(key, value, redisKeyLifetime).Err()
-	if err != nil {
-		log.Println("Redis :: Unable to set in Redis with key: ", key, "due to: ", err.Error())
+	if err := GetRedisClient().Set(key, value, redisKeyLifetime).Err(); err != nil {
+		logError("Redis :: Unable to set key:", key, err)
 	}
 }
 
 func GetFromRedis(key string) string {
-	rdb := GetRedisClient()
-	val, err := rdb.Get(key).Result()
+	val, err := GetRedisClient().Get(key).Result()
+	if err == redis.Nil {
+		return ""
+	}
 	if err != nil {
-		if err == redis.Nil {
-			return ""
-		} else {
-			log.Println("Redis :: Unable to get from Redis with key: ", key, "due to: ", err.Error())
-		}
+		logError("Redis :: Unable to get key:", key, err)
 	}
 	return val
 }
 
 func FormRedisKey(cargoToml string, mainRs string) string {
-	project := cargoToml + mainRs
-	base64dProject := base64Encoder(project)
-
-	hashedEncodedProject := GetMd5StringOfInput(base64dProject)
-	return hashedEncodedProject
+	project := InputProjectDir{CargoToml: cargoToml, MainRs: mainRs}
+	encoded, err := json.Marshal(project)
+	if err != nil {
+		return ""
+	}
+	return Sha256Hex(string(encoded))
 }
