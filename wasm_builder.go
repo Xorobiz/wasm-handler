@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,11 +10,7 @@ import (
 )
 
 func BuildWasmFromMainRS(cargoToml string, mainRSContent string) RedisObject {
-	result := RedisObject{
-		Success: false,
-	}
-
-	projectName := fetchProjectName(cargoToml)
+	result := RedisObject{Success: false}
 
 	tmpDir, err := os.MkdirTemp("", "rust-project")
 	if err != nil {
@@ -22,74 +19,45 @@ func BuildWasmFromMainRS(cargoToml string, mainRSContent string) RedisObject {
 	}
 	defer os.RemoveAll(tmpDir)
 
-	if err := os.Chdir(tmpDir); err != nil {
-		result.Message = base64Encoder(fmt.Sprintf("failed to change directory: %v", err))
-		return result
-	}
-
-	projectDir := filepath.Join(tmpDir, projectName)
-
+	projectDir := filepath.Join(tmpDir, "project")
 	if err := exec.Command("cargo", "new", "--lib", projectDir).Run(); err != nil {
 		result.Message = base64Encoder(fmt.Sprintf("failed to create rust project: %v", err))
 		return result
 	}
 
 	if err := os.WriteFile(filepath.Join(projectDir, "Cargo.toml"), []byte(cargoToml), 0644); err != nil {
-		result.Message = base64Encoder(fmt.Sprintf("failed to write cargo.toml file: %v", err))
+		result.Message = base64Encoder(fmt.Sprintf("failed to write Cargo.toml: %v", err))
 		return result
 	}
-
 	if err := os.WriteFile(filepath.Join(projectDir, "src", "lib.rs"), []byte(mainRSContent), 0644); err != nil {
-		result.Message = base64Encoder(fmt.Sprintf("failed to write lib.rs file: %v", err))
+		result.Message = base64Encoder(fmt.Sprintf("failed to write lib.rs: %v", err))
 		return result
 	}
 
-	if err := os.Chdir(projectDir); err != nil {
-		result.Message = base64Encoder(fmt.Sprintf("failed to change directory: %v", err))
-		return result
-	}
-
-	cmd := exec.Command("cargo", "build", "--target", "wasm32-unknown-unknown", "--release")
-	stderr, err := cmd.CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), compileTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "cargo", "build", "--target", "wasm32-unknown-unknown", "--release")
+	cmd.Dir = projectDir
+	combinedOutput, err := cmd.CombinedOutput()
 	if err != nil {
-		errorMessage := strings.TrimSpace(string(stderr))
-		result.Message = base64Encoder(fmt.Sprintf("failed to compile rust project: %v", errorMessage))
+		result.Message = base64Encoder(fmt.Sprintf("failed to compile rust project: %s", strings.TrimSpace(string(combinedOutput))))
 		return result
 	}
 
-	wasmFilePath := filepath.Join(projectDir, "target", "wasm32-unknown-unknown", "release", projectName+".wasm")
-	if _, err := os.Stat(wasmFilePath); os.IsNotExist(err) {
-		result.Message = base64Encoder(fmt.Sprintf("wasm file does not exist: %v", err))
+	wasmFiles, err := filepath.Glob(filepath.Join(projectDir, "target", "wasm32-unknown-unknown", "release", "*.wasm"))
+	if err != nil || len(wasmFiles) == 0 {
+		result.Message = base64Encoder("wasm file does not exist")
 		return result
 	}
 
-	wasmData, err := os.ReadFile(wasmFilePath)
+	wasmData, err := os.ReadFile(wasmFiles[0])
 	if err != nil {
 		result.Message = base64Encoder(fmt.Sprintf("failed to read wasm file: %v", err))
 		return result
 	}
 
-	b64EncodedWasmFile := base64Encoder(string(wasmData))
-
 	result.Success = true
 	result.Message = base64Encoder("Compilation successful!")
-	result.Wasm = b64EncodedWasmFile
-
+	result.Wasm = base64Encoder(string(wasmData))
 	return result
-}
-
-func fetchProjectName(file string) string {
-	lines := strings.Split(file, "\n")
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "name") {
-			parts := strings.Split(line, "=")
-			if len(parts) == 2 {
-				projectName := strings.TrimSpace(parts[1])
-				projectName = strings.Trim(projectName, `'"`)
-				return projectName
-			}
-		}
-	}
-	return "sorobix_temp"
 }
